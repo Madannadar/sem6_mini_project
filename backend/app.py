@@ -7,63 +7,78 @@ import numpy as np
 import io
 import os
 import uuid
+import traceback
 
 app = Flask(__name__)
 
-# ✅ Allow specific frontend origin
-CORS(app, origins=["https://sem6-mini-project.vercel.app"])
+# ✅ CORS middleware (acts like a true middleware, handles OPTIONS too)
+CORS(app, resources={r"/*": {"origins": [
+    "https://sem6-mini-project.vercel.app",
+    "http://localhost:3000"  # optional for dev
+]}})
 
-# ✅ Manually ensure CORS headers after every response
-@app.after_request
-def add_cors_headers(response):
-    response.headers['Access-Control-Allow-Origin'] = 'https://sem6-mini-project.vercel.app'
-    response.headers['Access-Control-Allow-Headers'] = 'Content-Type'
-    response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
-    return response
 
-# ✅ Check for model
+# ✅ Check and load YOLO model
 MODEL_DIR = os.path.join("container", "weights")
 MODEL_PATH = os.path.join(MODEL_DIR, "best.pt")
 
 if not os.path.exists(MODEL_PATH):
-    raise FileNotFoundError(f"Model not found at {MODEL_PATH}. Make sure it's downloaded before starting the app.")
+    raise FileNotFoundError(f"❌ Model not found at {MODEL_PATH}. Please upload your YOLO weights.")
 
-# ✅ Load YOLO model
+print("✅ Loading YOLO model...")
 model = YOLO(MODEL_PATH)
+print("✅ Model loaded successfully!")
 
 @app.route('/')
 def home():
     return "✅ Flask YOLO backend is running!"
 
-# ✅ Allow POST + OPTIONS for CORS preflight
 @app.route('/detect', methods=['POST', 'OPTIONS'])
 def detect():
-    if request.method == 'OPTIONS':
-        return '', 204
+    try:
+        if request.method == 'OPTIONS':
+            print("🟡 Preflight request received.")
+            return '', 204
 
-    if 'image' not in request.files:
-        return 'No image provided', 400
+        if 'image' not in request.files:
+            print("❌ No image file found in the request.")
+            return 'No image provided', 400
 
-    file = request.files['image']
-    image_bytes = file.read()
-    img_array = np.frombuffer(image_bytes, np.uint8)
-    img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
+        file = request.files['image']
+        image_bytes = file.read()
+        img_array = np.frombuffer(image_bytes, np.uint8)
+        img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
 
-    os.makedirs("temp", exist_ok=True)
-    temp_filename = f"temp/{uuid.uuid4().hex}.jpg"
-    cv2.imwrite(temp_filename, img)
+        if img is None:
+            print("❌ Could not decode image.")
+            return 'Invalid image', 400
 
-    results = model(temp_filename, device='cpu')
-    output_img = results[0].plot()
+        # Save temp image for YOLO inference
+        os.makedirs("temp", exist_ok=True)
+        temp_filename = f"temp/{uuid.uuid4().hex}.jpg"
+        cv2.imwrite(temp_filename, img)
 
-    pil_img = Image.fromarray(cv2.cvtColor(output_img, cv2.COLOR_BGR2RGB))
-    buf = io.BytesIO()
-    pil_img.save(buf, format='JPEG')
-    buf.seek(0)
+        print(f"📷 Image saved as {temp_filename}, running detection...")
+        results = model(temp_filename, device='cpu')
+        output_img = results[0].plot()
 
-    os.remove(temp_filename)
-    return send_file(buf, mimetype='image/jpeg')
+        # Convert output to sendable format
+        pil_img = Image.fromarray(cv2.cvtColor(output_img, cv2.COLOR_BGR2RGB))
+        buf = io.BytesIO()
+        pil_img.save(buf, format='JPEG')
+        buf.seek(0)
+
+        # Cleanup
+        os.remove(temp_filename)
+        print("✅ Detection completed, returning image.")
+        return send_file(buf, mimetype='image/jpeg')
+
+    except Exception as e:
+        print("❌ Error during /detect:", str(e))
+        traceback.print_exc()
+        return f"Internal Server Error: {e}", 500
 
 if __name__ == '__main__':
-    port = int(os.environ.get("PORT", 5000))  # for Render
+    port = int(os.environ.get("PORT", 5000))  # Render or local
+    print(f"🚀 Server starting on port {port}...")
     app.run(debug=False, host='0.0.0.0', port=port)
