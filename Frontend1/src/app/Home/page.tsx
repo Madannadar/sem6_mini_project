@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 interface Defect {
   id: number;
   type: string;
+  original_type: string;
   size: string;
   confidence: number;
   coordinates: number[];
@@ -62,24 +63,27 @@ export default function DetectPage() {
 
     try {
       // Get estimates data
+      console.log("Fetching estimates data...");
       const estimatesRes = await fetch('http://localhost:5000/detect', {
         method: 'POST',
         body: formData,
       });
-      console.log('abc', estimatesRes);
+      
+      console.log("abc", estimatesRes);
       
       if (!estimatesRes.ok) {
         throw new Error(`Server returned ${estimatesRes.status}: ${await estimatesRes.text()}`);
       }
       
       const estimatesData = await estimatesRes.json();
-      console.log('estimatesData', estimatesData);
+      console.log("estimatesData", estimatesData);
       setEstimates(estimatesData.estimates);
       
       // Get the processed image separately
       const imageFormData = new FormData();
       imageFormData.append('image', imageFile);
       
+      console.log("Fetching processed image...");
       const imageRes = await fetch('http://localhost:5000/detect_image', {
         method: 'POST',
         body: imageFormData,
@@ -97,6 +101,66 @@ export default function DetectPage() {
       setError(error instanceof Error ? error.message : 'An unknown error occurred');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  // Helper function to get defect type color
+  const getDefectTypeColor = (type: string) => {
+    switch (type) {
+      case 'rust':
+        return {
+          bg: 'bg-amber-100',
+          text: 'text-amber-800',
+          dot: 'bg-amber-500',
+          border: 'border-amber-200'
+        };
+      case 'dent':
+        return {
+          bg: 'bg-blue-100',
+          text: 'text-blue-800',
+          dot: 'bg-blue-500',
+          border: 'border-blue-200'
+        };
+      case 'hole':
+        return {
+          bg: 'bg-red-100',
+          text: 'text-red-800',
+          dot: 'bg-red-500',
+          border: 'border-red-200'
+        };
+      default:
+        return {
+          bg: 'bg-gray-100',
+          text: 'text-gray-800',
+          dot: 'bg-gray-500',
+          border: 'border-gray-200'
+        };
+    }
+  };
+
+  // Helper function to get severity level display
+  const getSeverityInfo = (size: string) => {
+    switch (size) {
+      case 'small':
+        return {
+          label: 'Low Severity',
+          color: 'bg-green-100 text-green-800'
+        };
+      case 'medium':
+        return {
+          label: 'Medium Severity',
+          color: 'bg-yellow-100 text-yellow-800'
+        };
+      case 'large':
+        return {
+          label: 'High Severity',
+          color: 'bg-red-100 text-red-800'
+        };
+      default:
+        return {
+          label: 'Unknown',
+          color: 'bg-gray-100 text-gray-800'
+        };
     }
   };
 
@@ -214,41 +278,39 @@ export default function DetectPage() {
                   <h3 className="font-medium text-lg mb-3 text-slate-700">Defect Details:</h3>
                   {estimates.defects.length > 0 ? (
                     <div className="space-y-3 max-h-[400px] overflow-y-auto pr-2">
-                      {estimates.defects.map((defect) => (
-                        <div key={defect.id} className="border border-slate-200 rounded-lg bg-white hover:shadow-md transition-shadow">
-                          <div className="p-3 border-b border-slate-100 bg-slate-50 rounded-t-lg flex justify-between items-center">
-                            <div className="flex items-center">
-                              <span className={`inline-block w-3 h-3 rounded-full mr-2 ${
-                                defect.type === 'rust' ? 'bg-amber-500' : 'bg-red-500'
-                              }`}></span>
-                              <span className="font-medium capitalize text-slate-700">{defect.type}</span>
+                      {estimates.defects.map((defect) => {
+                        const typeColors = getDefectTypeColor(defect.type);
+                        const severity = getSeverityInfo(defect.size);
+                        return (
+                          <div key={defect.id} className={`border ${typeColors.border} rounded-lg bg-white hover:shadow-md transition-shadow`}>
+                            <div className={`p-3 ${typeColors.bg} rounded-t-lg flex justify-between items-center`}>
+                              <div className="flex items-center">
+                                <span className={`inline-block w-3 h-3 rounded-full mr-2 ${typeColors.dot}`}></span>
+                                <span className={`font-medium capitalize ${typeColors.text}`}>{defect.type}</span>
+                              </div>
+                              <span className={`text-slate-400 font-medium px-2 py-1 rounded ${severity.color}`}>
+                                {severity.label}
+                              </span>
                             </div>
-                            <span className={`text-xs font-medium px-2 py-1 rounded ${
-                              defect.size === 'small' ? 'bg-green-100 text-green-800' : 
-                              defect.size === 'medium' ? 'bg-yellow-100 text-yellow-800' : 
-                              'bg-red-100 text-red-800'
-                            }`}>
-                              {defect.size}
-                            </span>
-                          </div>
-                          <div className="p-3">
-                            <div className="grid grid-cols-3 gap-3 text-center">
-                              <div>
-                                <div className="text-xs text-slate-500 mb-1">Confidence</div>
-                                <div className="font-medium">{defect.confidence}%</div>
-                              </div>
-                              <div>
-                                <div className="text-xs text-slate-500 mb-1">Cost</div>
-                                <div className="font-medium text-green-600">${defect.cost}</div>
-                              </div>
-                              <div>
-                                <div className="text-xs text-slate-500 mb-1">Time</div>
-                                <div className="font-medium text-blue-600">{defect.repair_time} hrs</div>
+                            <div className="p-3">
+                              <div className="grid grid-cols-3 gap-3 text-center">
+                                <div>
+                                  <div className="text-slate-400 text-slate-500 mb-1">Confidence</div>
+                                  <div className="font-medium">{defect.confidence}%</div>
+                                </div>
+                                <div>
+                                  <div className="text-slate-400 text-slate-500 mb-1">Cost</div>
+                                  <div className="font-medium text-green-600">${defect.cost}</div>
+                                </div>
+                                <div>
+                                  <div className="text-slate-400 text-slate-500 mb-1">Time</div>
+                                  <div className="font-medium text-blue-600">{defect.repair_time} hrs</div>
+                                </div>
                               </div>
                             </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="text-center p-8 bg-slate-50 rounded-lg">
@@ -256,6 +318,27 @@ export default function DetectPage() {
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
                       <p className="text-slate-600">No defects detected in this container</p>
+                    </div>
+                  )}
+                  
+                  {/* Legend for defect types */}
+                  {estimates.defects.length > 0 && (
+                    <div className="mt-6 p-3 bg-slate-50 rounded-lg">
+                      <h4 className="text-sm font-medium text-slate-700 mb-2">Defect Type Legend:</h4>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="flex items-center">
+                          <span className="inline-block w-3 h-3 rounded-full mr-2 bg-amber-500"></span>
+                          <span className="text-slate-400">Rust (Low Cost)</span>
+                        </div>
+                        <div className="flex items-center">
+                          <span className="inline-block w-3 h-3 rounded-full mr-2 bg-blue-500"></span>
+                          <span className="text-slate-400">Dent (Mid Cost)</span>
+                        </div>
+                        <div className="flex items-center">
+                          <span className="inline-block w-3 h-3 rounded-full mr-2 bg-red-500"></span>
+                          <span className="text-slate-400">Hole (High Cost)</span>
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>

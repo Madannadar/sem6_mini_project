@@ -12,10 +12,10 @@ import json
 
 app = Flask(__name__)
 
-# ✅ CORS middleware (acts like a true middleware, handles OPTIONS too)
+# ✅ CORS middleware
 CORS(app, resources={r"/*": {"origins": [
     "https://sem6-mini-project.vercel.app",
-    "http://localhost:3000"  # optional for dev
+    "http://localhost:3000"
 ]}})
 
 # ✅ Check and load YOLO model
@@ -30,17 +30,38 @@ model = YOLO(MODEL_PATH)
 print("✅ Model loaded successfully!")
 
 # Defect repair cost and time estimations
+# Rust: Low cost, Dent: Medium cost, Hole: High cost
 DEFECT_ESTIMATES = {
     "rust": {
-        "small": {"cost": 200, "time": 2},  # $200, 2 hours
-        "medium": {"cost": 500, "time": 4},  # $500, 4 hours
-        "large": {"cost": 1200, "time": 8}   # $1200, 8 hours
+        "small": {"cost": 150, "time": 1},
+        "medium": {"cost": 300, "time": 2},
+        "large": {"cost": 600, "time": 4}
     },
     "dent": {
-        "small": {"cost": 300, "time": 3},   # $300, 3 hours
-        "medium": {"cost": 800, "time": 6},  # $800, 6 hours
-        "large": {"cost": 1800, "time": 12}  # $1800, 12 hours
+        "small": {"cost": 400, "time": 3},
+        "medium": {"cost": 800, "time": 5},
+        "large": {"cost": 1500, "time": 8}
+    },
+    "hole": {
+        "small": {"cost": 1000, "time": 5},
+        "medium": {"cost": 2000, "time": 10},
+        "large": {"cost": 3500, "time": 18}
     }
+}
+
+# Map class names from model to our estimation categories
+# This handles cases where model output might use different names
+CLASS_NAME_MAPPING = {
+    "rust": "rust",
+    "rusted": "rust",
+    "rust_spot": "rust",
+    "corrosion": "rust",
+    "dent": "dent",
+    "dented": "dent",
+    "damage": "dent",
+    "hole": "hole",
+    "puncture": "hole",
+    "pierced": "hole"
 }
 
 def estimate_size_from_box(box_area, img_area):
@@ -63,45 +84,65 @@ def calculate_estimates(results, img_shape):
     # Extract detections from results
     boxes = results[0].boxes
     
-    print(f"Debug: Found {len(boxes)} detections") # Debug log
+    # Debug output
+    print(f"Debug: Found {len(boxes)} detections")
+    
+    # Get class names from model
+    class_names = results[0].names
+    print(f"Debug: Available class names: {class_names}")
     
     for i, box in enumerate(boxes):
         # Get box coordinates and class
         x1, y1, x2, y2 = box.xyxy[0].tolist()
         cls = int(box.cls[0].item())
         conf = float(box.conf[0].item())
-        label = results[0].names[cls]
         
-        print(f"Debug: Detection {i+1} - {label} with confidence {conf}") # Debug log
+        # Get original label from model
+        original_label = class_names[cls]
+        
+        # Map the model's label to our estimation categories
+        # Default to the original label if not found in mapping
+        mapped_label = original_label.lower()
+        for key, value in CLASS_NAME_MAPPING.items():
+            if key in mapped_label:
+                mapped_label = value
+                break
+                
+        print(f"Debug: Detection {i+1} - Original: {original_label}, Mapped: {mapped_label}, Confidence: {conf}")
         
         # Calculate box area and determine size
         box_area = (x2 - x1) * (y2 - y1)
         size = estimate_size_from_box(box_area, img_area)
         
-        # Get cost and time estimates
-        if label in DEFECT_ESTIMATES:
-            cost = DEFECT_ESTIMATES[label][size]["cost"]
-            time = DEFECT_ESTIMATES[label][size]["time"]
+        # Check if the mapped label is in our estimates dictionary
+        if mapped_label in DEFECT_ESTIMATES:
+            cost = DEFECT_ESTIMATES[mapped_label][size]["cost"]
+            time = DEFECT_ESTIMATES[mapped_label][size]["time"]
             total_cost += cost
             total_time += time
             
             estimates.append({
                 "id": i,
-                "type": label,
+                "type": mapped_label,
+                "original_type": original_label,
                 "size": size,
                 "confidence": round(conf * 100, 1),
                 "coordinates": [round(x1), round(y1), round(x2), round(y2)],
                 "cost": cost,
                 "repair_time": time
             })
+        else:
+            print(f"Warning: Mapped label '{mapped_label}' not found in DEFECT_ESTIMATES")
     
-    print(f"Debug: Total cost: ${total_cost}, Total time: {total_time} hours") # Debug log
+    print(f"Debug: Generated {len(estimates)} estimates")
+    print(f"Debug: Total cost: ${total_cost}, Total time: {total_time} hours")
     
     return {
         "defects": estimates,
         "total_cost": total_cost,
         "total_time": total_time
     }
+
 @app.route('/')
 def home():
     return "✅ Flask YOLO backend is running!"
@@ -110,11 +151,9 @@ def home():
 def detect():
     try:
         if request.method == 'OPTIONS':
-            print("🟡 Preflight request received.")
             return '', 204
 
         if 'image' not in request.files:
-            print("❌ No image file found in the request.")
             return 'No image provided', 400
 
         file = request.files['image']
@@ -123,7 +162,6 @@ def detect():
         img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
 
         if img is None:
-            print("❌ Could not decode image.")
             return 'Invalid image', 400
 
         # Save temp image for YOLO inference
@@ -134,28 +172,20 @@ def detect():
         print(f"📷 Image saved as {temp_filename}, running detection...")
         results = model(temp_filename, device='cpu')
         
+        # Debug - check what's in the results
+        print(f"Detection results: {len(results)} items")
+        print(f"First result has {len(results[0].boxes)} boxes")
+        
         # Calculate cost and time estimates
         estimates = calculate_estimates(results, img.shape)
         
-        # Draw detections on image
-        output_img = results[0].plot()
-
-        # Convert output to sendable format
-        pil_img = Image.fromarray(cv2.cvtColor(output_img, cv2.COLOR_BGR2RGB))
-        buf = io.BytesIO()
-        pil_img.save(buf, format='JPEG')
-        buf.seek(0)
-
         # Cleanup
         os.remove(temp_filename)
-        print("✅ Detection completed, returning image and estimates.")
         
-        # Return both the image and estimates as multipart response
-        response = {
-            "estimates": estimates
-        }
+        # Debug - print the final response
+        response = {"estimates": estimates}
+        print(f"Response data: {json.dumps(response)}")
         
-        # Return JSON with the image URL to be set later
         return jsonify(response)
 
     except Exception as e:
@@ -167,7 +197,6 @@ def detect():
 def detect_image():
     try:
         if 'image' not in request.files:
-            print("❌ No image file found in the request.")
             return 'No image provided', 400
 
         file = request.files['image']
@@ -176,7 +205,6 @@ def detect_image():
         img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
 
         if img is None:
-            print("❌ Could not decode image.")
             return 'Invalid image', 400
 
         # Save temp image for YOLO inference
@@ -186,6 +214,10 @@ def detect_image():
 
         print(f"📷 Image saved as {temp_filename}, running detection...")
         results = model(temp_filename, device='cpu')
+        
+        # Debug - show how many detections
+        print(f"Image detection: found {len(results[0].boxes)} boxes")
+        
         output_img = results[0].plot()
 
         # Convert output to sendable format
@@ -196,7 +228,7 @@ def detect_image():
 
         # Cleanup
         os.remove(temp_filename)
-        print("✅ Detection completed, returning image.")
+        
         return send_file(buf, mimetype='image/jpeg')
 
     except Exception as e:
@@ -205,6 +237,6 @@ def detect_image():
         return f"Internal Server Error: {e}", 500
 
 if __name__ == '__main__':
-    port = int(os.environ.get("PORT", 5000))  # Render or local
+    port = int(os.environ.get("PORT", 5000))
     print(f"🚀 Server starting on port {port}...")
     app.run(debug=False, host='0.0.0.0', port=port)
