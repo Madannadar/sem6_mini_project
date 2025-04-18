@@ -151,18 +151,18 @@ export default function DetectPage() {
   };
 
   // Helper function to display size information
-  const getSizeLabel = (size: string) => {
-    switch (size) {
-      case 'small':
-        return 'Small';
-      case 'medium':
-        return 'Medium';
-      case 'large':
-        return 'Large';
-      default:
-        return 'Unknown';
-    }
-  };
+  // const getSizeLabel = (size: string) => {
+  //   switch (size) {
+  //     case 'small':
+  //       return 'Small';
+  //     case 'medium':
+  //       return 'Medium';
+  //     case 'large':
+  //       return 'Large';
+  //     default:
+  //       return 'Unknown';
+  //   }
+  // };
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100 py-8 px-4">
