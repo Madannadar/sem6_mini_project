@@ -29,28 +29,14 @@ print("✅ Loading YOLO model...")
 model = YOLO(MODEL_PATH)
 print("✅ Model loaded successfully!")
 
-# Defect repair cost and time estimations
-# Rust: Low cost, Dent: Medium cost, Hole: High cost
+# Defect repair cost and time estimations - FIXED VALUES REGARDLESS OF SIZE
 DEFECT_ESTIMATES = {
-    "rust": {
-        "small": {"cost": 150, "time": 1},
-        "medium": {"cost": 300, "time": 2},
-        "large": {"cost": 600, "time": 4}
-    },
-    "dent": {
-        "small": {"cost": 400, "time": 3},
-        "medium": {"cost": 800, "time": 5},
-        "large": {"cost": 1500, "time": 8}
-    },
-    "hole": {
-        "small": {"cost": 1000, "time": 5},
-        "medium": {"cost": 2000, "time": 10},
-        "large": {"cost": 3500, "time": 18}
-    }
+    "rust": {"cost": 250, "time": 2},
+    "dent": {"cost": 800, "time": 5},
+    "hole": {"cost": 2000, "time": 10}
 }
 
 # Map class names from model to our estimation categories
-# This handles cases where model output might use different names
 CLASS_NAME_MAPPING = {
     "rust": "rust",
     "rusted": "rust",
@@ -64,18 +50,8 @@ CLASS_NAME_MAPPING = {
     "pierced": "hole"
 }
 
-def estimate_size_from_box(box_area, img_area):
-    """Determine defect size based on relative area"""
-    ratio = box_area / img_area
-    if ratio < 0.03:
-        return "small"
-    elif ratio < 0.1:
-        return "medium"
-    else:
-        return "large"
-
 def calculate_estimates(results, img_shape):
-    """Calculate repair cost and time estimates for each detection"""
+    """Calculate repair cost and time estimates for each detection based only on defect type"""
     estimates = []
     total_cost = 0
     total_time = 0
@@ -101,7 +77,6 @@ def calculate_estimates(results, img_shape):
         original_label = class_names[cls]
         
         # Map the model's label to our estimation categories
-        # Default to the original label if not found in mapping
         mapped_label = original_label.lower()
         for key, value in CLASS_NAME_MAPPING.items():
             if key in mapped_label:
@@ -110,14 +85,23 @@ def calculate_estimates(results, img_shape):
                 
         print(f"Debug: Detection {i+1} - Original: {original_label}, Mapped: {mapped_label}, Confidence: {conf}")
         
-        # Calculate box area and determine size
+        # Calculate box area - we'll still calculate size but won't use it for cost estimation
         box_area = (x2 - x1) * (y2 - y1)
-        size = estimate_size_from_box(box_area, img_area)
+        size_ratio = box_area / img_area
+        
+        # Determine size category for display purposes only
+        if size_ratio < 0.03:
+            size = "small"
+        elif size_ratio < 0.1:
+            size = "medium"
+        else:
+            size = "large"
         
         # Check if the mapped label is in our estimates dictionary
         if mapped_label in DEFECT_ESTIMATES:
-            cost = DEFECT_ESTIMATES[mapped_label][size]["cost"]
-            time = DEFECT_ESTIMATES[mapped_label][size]["time"]
+            # Use fixed costs based only on defect type, not size
+            cost = DEFECT_ESTIMATES[mapped_label]["cost"]
+            time = DEFECT_ESTIMATES[mapped_label]["time"]
             total_cost += cost
             total_time += time
             
@@ -125,7 +109,7 @@ def calculate_estimates(results, img_shape):
                 "id": i,
                 "type": mapped_label,
                 "original_type": original_label,
-                "size": size,
+                "size": size,  # Still include size for frontend display
                 "confidence": round(conf * 100, 1),
                 "coordinates": [round(x1), round(y1), round(x2), round(y2)],
                 "cost": cost,
