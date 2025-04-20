@@ -11,116 +11,80 @@ import traceback
 import json
 
 app = Flask(__name__)
-
-# ✅ CORS middleware
 CORS(app, resources={r"/*": {"origins": [
     "https://sem6-mini-project.vercel.app",
     "http://localhost:3000"
 ]}})
 
-# ✅ Check and load YOLO model
+#  Model paths
 MODEL_DIR = os.path.join("container", "weights")
 MODEL_PATH = os.path.join(MODEL_DIR, "best.pt")
 
+#  Reload model function
+def reload_model():
+    global model
+    print(" Reloading YOLO model...")
+    try:
+        model = YOLO(MODEL_PATH)
+        print(" Model reloaded successfully!")
+    except Exception as e:
+        print(" Failed to reload model:", str(e))
+
+# Load model initially
 if not os.path.exists(MODEL_PATH):
-    raise FileNotFoundError(f"❌ Model not found at {MODEL_PATH}. Please upload your YOLO weights.")
+    raise FileNotFoundError(f" Model not found at {MODEL_PATH}. Please upload your YOLO weights.")
+reload_model()
 
-print("✅ Loading YOLO model...")
-model = YOLO(MODEL_PATH)
-print("✅ Model loaded successfully!")
-
-# Defect repair cost and time estimations - FIXED VALUES REGARDLESS OF SIZE
+# 🔧 Fixed defect estimates
 DEFECT_ESTIMATES = {
     "rust": {"cost": 250, "time": 2},
     "dent": {"cost": 800, "time": 5},
     "hole": {"cost": 2000, "time": 10}
 }
 
-# Map class names from model to our estimation categories
 CLASS_NAME_MAPPING = {
-    "rust": "rust",
-    "rusted": "rust",
-    "rust_spot": "rust",
-    "corrosion": "rust",
-    "dent": "dent",
-    "dented": "dent",
-    "damage": "dent",
-    "hole": "hole",
-    "puncture": "hole",
-    "pierced": "hole"
+    "rust": "rust", "rusted": "rust", "rust_spot": "rust", "corrosion": "rust",
+    "dent": "dent", "dented": "dent", "damage": "dent",
+    "hole": "hole", "puncture": "hole", "pierced": "hole"
 }
 
 def calculate_estimates(results, img_shape):
-    """Calculate repair cost and time estimates for each detection based only on defect type"""
     estimates = []
-    total_cost = 0
-    total_time = 0
+    total_cost, total_time = 0, 0
     img_area = img_shape[0] * img_shape[1]
-    
-    # Extract detections from results
     boxes = results[0].boxes
-    
-    # Debug output
-    print(f"Debug: Found {len(boxes)} detections")
-    
-    # Get class names from model
     class_names = results[0].names
-    print(f"Debug: Available class names: {class_names}")
-    
+    print(f"Debug: Found {len(boxes)} detections")
     for i, box in enumerate(boxes):
-        # Get box coordinates and class
         x1, y1, x2, y2 = box.xyxy[0].tolist()
         cls = int(box.cls[0].item())
         conf = float(box.conf[0].item())
-        
-        # Get original label from model
         original_label = class_names[cls]
-        
-        # Map the model's label to our estimation categories
         mapped_label = original_label.lower()
         for key, value in CLASS_NAME_MAPPING.items():
             if key in mapped_label:
                 mapped_label = value
                 break
-                
-        print(f"Debug: Detection {i+1} - Original: {original_label}, Mapped: {mapped_label}, Confidence: {conf}")
-        
-        # Calculate box area - we'll still calculate size but won't use it for cost estimation
         box_area = (x2 - x1) * (y2 - y1)
         size_ratio = box_area / img_area
-        
-        # Determine size category for display purposes only
-        if size_ratio < 0.03:
-            size = "small"
-        elif size_ratio < 0.1:
-            size = "medium"
-        else:
-            size = "large"
-        
-        # Check if the mapped label is in our estimates dictionary
+        size = "small" if size_ratio < 0.03 else "medium" if size_ratio < 0.1 else "large"
         if mapped_label in DEFECT_ESTIMATES:
-            # Use fixed costs based only on defect type, not size
             cost = DEFECT_ESTIMATES[mapped_label]["cost"]
             time = DEFECT_ESTIMATES[mapped_label]["time"]
             total_cost += cost
             total_time += time
-            
             estimates.append({
                 "id": i,
                 "type": mapped_label,
                 "original_type": original_label,
-                "size": size,  # Still include size for frontend display
+                "size": size,
                 "confidence": round(conf * 100, 1),
                 "coordinates": [round(x1), round(y1), round(x2), round(y2)],
                 "cost": cost,
                 "repair_time": time
             })
         else:
-            print(f"Warning: Mapped label '{mapped_label}' not found in DEFECT_ESTIMATES")
-    
-    print(f"Debug: Generated {len(estimates)} estimates")
-    print(f"Debug: Total cost: ${total_cost}, Total time: {total_time} hours")
-    
+            print(f"Warning: '{mapped_label}' not in DEFECT_ESTIMATES")
     return {
         "defects": estimates,
         "total_cost": total_cost,
@@ -129,51 +93,38 @@ def calculate_estimates(results, img_shape):
 
 @app.route('/')
 def home():
-    return "✅ Flask YOLO backend is running!"
+    return " Flask YOLO backend is running!"
 
 @app.route('/detect', methods=['POST', 'OPTIONS'])
 def detect():
     try:
         if request.method == 'OPTIONS':
             return '', 204
-
         if 'image' not in request.files:
             return 'No image provided', 400
-
         file = request.files['image']
         image_bytes = file.read()
         img_array = np.frombuffer(image_bytes, np.uint8)
         img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
-
         if img is None:
             return 'Invalid image', 400
-
-        # Save temp image for YOLO inference
         os.makedirs("temp", exist_ok=True)
         temp_filename = f"temp/{uuid.uuid4().hex}.jpg"
         cv2.imwrite(temp_filename, img)
-
         print(f"📷 Image saved as {temp_filename}, running detection...")
-        results = model(temp_filename, device='cpu')
-        
-        # Debug - check what's in the results
-        print(f"Detection results: {len(results)} items")
-        print(f"First result has {len(results[0].boxes)} boxes")
-        
-        # Calculate cost and time estimates
+        try:
+            results = model(temp_filename, device='cpu')
+        except Exception as inference_error:
+            print(" Inference failed:", str(inference_error))
+            traceback.print_exc()
+            reload_model()
+            return "Model crashed during inference. Reloaded. Please retry.", 500
         estimates = calculate_estimates(results, img.shape)
-        
-        # Cleanup
         os.remove(temp_filename)
-        
-        # Debug - print the final response
         response = {"estimates": estimates}
-        print(f"Response data: {json.dumps(response)}")
-        
         return jsonify(response)
-
     except Exception as e:
-        print("❌ Error during /detect:", str(e))
+        print(" Error during /detect:", str(e))
         traceback.print_exc()
         return f"Internal Server Error: {e}", 500
 
@@ -182,43 +133,47 @@ def detect_image():
     try:
         if 'image' not in request.files:
             return 'No image provided', 400
-
         file = request.files['image']
         image_bytes = file.read()
         img_array = np.frombuffer(image_bytes, np.uint8)
         img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
-
         if img is None:
             return 'Invalid image', 400
-
-        # Save temp image for YOLO inference
         os.makedirs("temp", exist_ok=True)
         temp_filename = f"temp/{uuid.uuid4().hex}.jpg"
         cv2.imwrite(temp_filename, img)
-
         print(f"📷 Image saved as {temp_filename}, running detection...")
-        results = model(temp_filename, device='cpu')
-        
-        # Debug - show how many detections
-        print(f"Image detection: found {len(results[0].boxes)} boxes")
-        
+        try:
+            results = model(temp_filename, device='cpu')
+        except Exception as inference_error:
+            print("⚠️ Inference failed:", str(inference_error))
+            traceback.print_exc()
+            reload_model()
+            return "Model crashed during inference. Reloaded. Please retry.", 500
         output_img = results[0].plot()
-
-        # Convert output to sendable format
         pil_img = Image.fromarray(cv2.cvtColor(output_img, cv2.COLOR_BGR2RGB))
         buf = io.BytesIO()
         pil_img.save(buf, format='JPEG')
         buf.seek(0)
-
-        # Cleanup
         os.remove(temp_filename)
-        
         return send_file(buf, mimetype='image/jpeg')
-
     except Exception as e:
         print("❌ Error during /detect_image:", str(e))
         traceback.print_exc()
         return f"Internal Server Error: {e}", 500
+
+#  Optional health check
+@app.route('/health')
+def health_check():
+    try:
+        dummy_img = np.zeros((640, 640, 3), dtype=np.uint8)
+        temp_path = "temp/health_check.jpg"
+        cv2.imwrite(temp_path, dummy_img)
+        model(temp_path, device='cpu')
+        os.remove(temp_path)
+        return jsonify({"status": "ok"})
+    except:
+        return jsonify({"status": "error"}), 500
 
 if __name__ == '__main__':
     port = int(os.environ.get("PORT", 5000))
